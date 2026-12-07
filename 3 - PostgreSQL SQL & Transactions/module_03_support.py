@@ -23,7 +23,7 @@ from dotenv import dotenv_values
 
 
 _KEY = secrets.token_bytes(32)
-_NAMES = ("commit_rollback", "savepoints", "isolation", "locking", "serializable", "planner", "triggers")
+_NAMES = ("commit_rollback", "savepoints", "isolation", "locking", "serializable", "planner", "triggers", "recursive", "rls")
 _TABLES = {
     "customers": {"customer_id": "bigint", "email": "text", "customer_name": "text"},
     "products": {"sku": "text", "product_name": "text", "category": "text"},
@@ -963,9 +963,168 @@ def _triggers(config, run_id):
     }
 
 
+def _recursive(config, run_id):
+    """Query a lab-only category hierarchy with WITH RECURSIVE and CYCLE detection.
+
+    Commerce is not altered. The hierarchy table lives in lab and is read by
+    course_analyst inside a read-only transaction.
+    """
+    del run_id
+    with _session(config, "course_migrator") as conn:
+        conn.execute("SET LOCAL ROLE course_owner")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS lab.module_03_categories (
+                   category_id integer PRIMARY KEY,
+                   parent_id integer REFERENCES lab.module_03_categories(category_id),
+                   label text NOT NULL
+               )"""
+        )
+        conn.execute("GRANT SELECT ON lab.module_03_categories TO course_app, course_analyst")
+        conn.execute("DELETE FROM lab.module_03_categories")
+        conn.execute(
+            """INSERT INTO lab.module_03_categories (category_id, parent_id, label) VALUES
+                   (1, NULL, 'Hardware'),
+                   (2, 1, 'Storage'),
+                   (3, 1, 'Cooling'),
+                   (4, 2, 'NVMe SSDs'),
+                   (5, 3, 'Thermal Compounds')"""
+        )
+    with _session(config, "course_analyst") as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        tree_rows = conn.execute(
+            """WITH RECURSIVE tree AS (
+                   SELECT category_id, parent_id, label, 0 AS depth, ARRAY[category_id] AS path
+                   FROM lab.module_03_categories
+                   WHERE parent_id IS NULL
+                   UNION ALL
+                   SELECT c.category_id, c.parent_id, c.label, t.depth + 1, t.path || c.category_id
+                   FROM lab.module_03_categories AS c
+                   JOIN tree AS t ON c.parent_id = t.category_id
+               )
+               SELECT category_id, depth, array_length(path, 1) AS path_len
+               FROM tree
+               ORDER BY depth, category_id"""
+        ).fetchall()
+        leaf_count = conn.execute(
+            """SELECT count(*)::integer
+               FROM lab.module_03_categories AS c
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM lab.module_03_categories AS child
+                   WHERE child.parent_id = c.category_id
+               )"""
+        ).fetchone()[0]
+    with _session(config, "course_migrator") as conn:
+        conn.execute("SET LOCAL ROLE course_owner")
+        conn.execute("SAVEPOINT cycle_probe")
+        conn.execute("UPDATE lab.module_03_categories SET parent_id = 4 WHERE category_id = 1")
+        cycle_rows = conn.execute(
+            """WITH RECURSIVE walk(category_id, parent_id) AS (
+                   SELECT category_id, parent_id
+                   FROM lab.module_03_categories
+                   WHERE category_id = 1
+                   UNION ALL
+                   SELECT c.category_id, c.parent_id
+                   FROM lab.module_03_categories AS c
+                   JOIN walk AS w ON c.parent_id = w.category_id
+               ) CYCLE category_id SET is_cycle USING path
+               SELECT bool_or(is_cycle) FROM walk"""
+        ).fetchone()[0]
+        conn.execute("ROLLBACK TO SAVEPOINT cycle_probe")
+    root_count = sum(1 for _, depth, _ in tree_rows if depth == 0)
+    node_count = len(tree_rows)
+    max_depth = max((depth for _, depth, _ in tree_rows), default=-1)
+    if (root_count != 1 or node_count != 5 or max_depth != 2
+            or leaf_count != 2 or cycle_rows is not True):
+        raise ValueError
+    return {
+        "root_count": root_count,
+        "node_count": node_count,
+        "max_depth": max_depth,
+        "leaf_count": leaf_count,
+        "cycle_detected": True,
+    }
+
+
+def _rls(config, run_id):
+    """Demonstrate fail-closed PostgreSQL Row-Level Security on a lab-only table.
+
+    Commerce is not altered. The table is owned by course_owner; course_app and
+    course_analyst are bound by a SELECT policy reading app.customer_id.
+    """
+    del run_id
+    with _session(config, "course_migrator") as conn:
+        conn.execute("SET LOCAL ROLE course_owner")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS lab.module_03_rls_orders (
+                   order_key integer PRIMARY KEY,
+                   customer_id integer NOT NULL,
+                   total_cents integer NOT NULL CHECK (total_cents >= 0)
+               )"""
+        )
+        conn.execute("GRANT SELECT ON lab.module_03_rls_orders TO course_app, course_analyst")
+        conn.execute("ALTER TABLE lab.module_03_rls_orders ENABLE ROW LEVEL SECURITY")
+        conn.execute(
+            "DROP POLICY IF EXISTS module_03_customer_isolation ON lab.module_03_rls_orders"
+        )
+        conn.execute(
+            """CREATE POLICY module_03_customer_isolation
+               ON lab.module_03_rls_orders
+               FOR SELECT
+               TO course_app, course_analyst
+               USING (
+                   customer_id = NULLIF(current_setting('app.customer_id', true), '')::integer
+               )"""
+        )
+        conn.execute("DELETE FROM lab.module_03_rls_orders WHERE order_key IN (101, 102)")
+        conn.execute(
+            """INSERT INTO lab.module_03_rls_orders (order_key, customer_id, total_cents) VALUES
+                   (101, 1, 3200),
+                   (102, 2, 1200)"""
+        )
+        rls_enabled = conn.execute(
+            """SELECT c.relrowsecurity
+               FROM pg_class AS c
+               JOIN pg_namespace AS n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'lab' AND c.relname = 'module_03_rls_orders'"""
+        ).fetchone()[0]
+    with _session(config, "course_app") as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        unset_rows = conn.execute(
+            "SELECT count(*)::integer FROM lab.module_03_rls_orders"
+        ).fetchone()[0]
+    with _session(config, "course_app") as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute("SET LOCAL app.customer_id = '1'")
+        c1_rows = conn.execute(
+            "SELECT order_key, customer_id, total_cents FROM lab.module_03_rls_orders ORDER BY order_key"
+        ).fetchall()
+    with _session(config, "course_app") as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute("SET LOCAL app.customer_id = '2'")
+        c2_rows = conn.execute(
+            "SELECT order_key, customer_id, total_cents FROM lab.module_03_rls_orders ORDER BY order_key"
+        ).fetchall()
+    isolated = (
+        rls_enabled is True
+        and unset_rows == 0
+        and c1_rows == [(101, 1, 3200)]
+        and c2_rows == [(102, 2, 1200)]
+    )
+    if not isolated:
+        raise ValueError
+    return {
+        "rls_enabled": True,
+        "unset_context_rows": unset_rows,
+        "customer_1_rows": len(c1_rows),
+        "customer_2_rows": len(c2_rows),
+        "cross_tenant_isolated": True,
+    }
+
+
 _EXPERIMENTS = {"commit_rollback": _commit_rollback, "savepoints": _savepoints,
                 "isolation": _isolation, "locking": _locking, "serializable": _serializable,
-                "planner": _planner, "triggers": _triggers}
+                "planner": _planner, "triggers": _triggers,
+                "recursive": _recursive, "rls": _rls}
 
 
 def run_experiment(config: Config, approval: Approval, name: str) -> dict:
@@ -1010,11 +1169,14 @@ def report_json(report: dict) -> str:
                 "live_row_survived", "legal_transition_applied",
                 "illegal_transition_rejected", "audit_row_written",
                 "rejected_update_wrote_no_audit", "trigger_work_rolls_back",
-                "instead_of_insert_landed"}
+                "instead_of_insert_landed", "cycle_detected", "rls_enabled",
+                "cross_tenant_isolated"}
     numbers = {"integer_division", "orders_with_items", "order_item_count",
                "positive_price_count", "ranked_order_count", "retry_attempts",
                "deadlock_timeout", "lock_timeout", "statement_timeout",
-               "category_count"}
+               "category_count", "root_count", "node_count", "max_depth",
+               "leaf_count", "unset_context_rows", "customer_1_rows",
+               "customer_2_rows"}
     strings = {
         "experiment": set(_NAMES),
         "error": set(_SQLSTATES.values()) | {"verification_failed", "connection_failed",

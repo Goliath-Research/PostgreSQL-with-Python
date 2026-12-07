@@ -194,6 +194,31 @@ def test_inconclusive_locking_is_not_a_pass(config, monkeypatch):
     assert json.loads(m.report_json(report)) == report
 
 
+def test_recursive_and_rls_report_fields_are_allowlisted(config, monkeypatch):
+    monkeypatch.setattr(m, "_ready", lambda c: None)
+    monkeypatch.setitem(m._EXPERIMENTS, "recursive", lambda *_: {
+        "root_count": 1, "node_count": 5, "max_depth": 2, "leaf_count": 2,
+        "cycle_detected": True, "leaked_label": "Hardware"})
+    rec_report = m.run_experiment(config, m.authorize(config, "run:recursive"), "recursive")
+    assert rec_report["ok"] is True
+    exported_rec = json.loads(m.report_json(rec_report))
+    assert exported_rec["experiment"] == "recursive"
+    assert exported_rec["result"] == {
+        "root_count": 1, "node_count": 5, "max_depth": 2, "leaf_count": 2,
+        "cycle_detected": True}
+
+    monkeypatch.setitem(m._EXPERIMENTS, "rls", lambda *_: {
+        "rls_enabled": True, "unset_context_rows": 0, "customer_1_rows": 1,
+        "customer_2_rows": 1, "cross_tenant_isolated": True, "leaked_row": "secret"})
+    rls_report = m.run_experiment(config, m.authorize(config, "run:rls"), "rls")
+    assert rls_report["ok"] is True
+    exported_rls = json.loads(m.report_json(rls_report))
+    assert exported_rls["experiment"] == "rls"
+    assert exported_rls["result"] == {
+        "rls_enabled": True, "unset_context_rows": 0, "customer_1_rows": 1,
+        "customer_2_rows": 1, "cross_tenant_isolated": True}
+
+
 def integration_config():
     # Tests do not create or reset a database. The operator must supply an already
     # bootstrapped and migrated disposable localhost instance and consent explicitly.

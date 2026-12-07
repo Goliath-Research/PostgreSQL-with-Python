@@ -156,6 +156,22 @@ def _(mo):
     nothing for the rejected change. A second change inside a savepoint rolls
     back with its audit row. `INSTEAD OF INSERT` on `lab.module_03_line_entry`
     writes `lab.module_03_lines`.
+
+    ## 3.12 Recursive CTEs and hierarchies
+    Submit **Recursive CTEs** after provisioning. The action creates a
+    self-referencing category tree (`lab.module_03_categories`), traverses it as
+    `course_analyst` with `WITH RECURSIVE` to compute depth and paths, and then
+    verifies PostgreSQL's `CYCLE ... SET is_cycle USING path` guard against a
+    temporary cyclic edge rolled back via a savepoint.
+
+    ## 3.13 Row-Level Security (RLS)
+    Submit **Row-Level Security** after provisioning. The action enables
+    PostgreSQL Row-Level Security on `lab.module_03_rls_orders` with a
+    fail-closed `SELECT` policy bound to `current_setting('app.customer_id', true)`.
+    As `course_app`, an unset session context returns zero rows, while
+    `SET LOCAL app.customer_id` isolates customer 1 and customer 2 at the
+    database engine layer—contrasting database-enforced RLS with application
+    and semantic-layer authorization.
     """)
     return
 
@@ -269,6 +285,8 @@ def _(Path, lab, mo):
                      "Serializable": "serializable",
                      "Planner, GIN, and refresh": "planner",
                      "Triggers": "triggers",
+                     "Recursive CTEs": "recursive",
+                     "Row-Level Security": "rls",
                      "Cleanup one run": "cleanup"},
             value="Read-only SQL examples", label="Action"),
         "run_id": mo.ui.text(label="Run UUID (cleanup only)"),

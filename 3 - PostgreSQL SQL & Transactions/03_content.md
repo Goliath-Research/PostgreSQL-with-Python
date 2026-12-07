@@ -33,6 +33,11 @@ After completing the module, you should be able to:
    `VACUUM` reclaims.
 10. Explain a status-transition trigger, an audit row written by the update,
     and an `INSTEAD OF INSERT` trigger on a lab view.
+11. Traverse a self-referencing hierarchy with `WITH RECURSIVE` and guard
+    against cycles with `CYCLE ... SET ... USING`.
+12. Enforce fail-closed tenant isolation with PostgreSQL Row-Level Security
+    (`ENABLE ROW LEVEL SECURITY` and `CREATE POLICY`) and contrast it with
+    application-layer and semantic-layer authorization.
 
 ## Section summary
 
@@ -49,6 +54,8 @@ After completing the module, you should be able to:
 | 3.9 | Evidence, cleanup, assessment | Redacted results and separately authorized cleanup |
 | 3.10 | Plans, GIN, vacuum, materialized view | Join node and buffer lines; lab-only index and refresh |
 | 3.11 | Triggers | Legal status change, audit row, and a view insert |
+| 3.12 | Recursive CTEs and hierarchies | Anchor + recursive term, depth/path, and `CYCLE` guard |
+| 3.13 | Row-Level Security (RLS) | Fail-closed `CREATE POLICY` using `SET LOCAL` session context |
 
 ## Preparation
 
@@ -319,6 +326,55 @@ returns the row. `REFRESH MATERIALIZED VIEW` replaces a stored report on
 purpose. A trigger that maintains a counter would hide that write inside
 every update.
 
+## 3.12 Recursive CTEs and hierarchies
+
+Submit **Recursive CTEs** after provisioning. Hierarchical structures—category
+trees, org charts, and bills of materials—cannot be traversed to an arbitrary
+depth with a fixed number of self-joins. PostgreSQL's `WITH RECURSIVE` combines
+an **anchor term** (root rows where `parent_id IS NULL`) with a **recursive
+term** joined to the working table via `UNION ALL`.
+
+`lab.module_03_categories` stores a 3-level product category tree (`Hardware` →
+`Storage` / `Cooling` → `NVMe SSDs` / `Thermal Compounds`). As
+`course_analyst`, the query computes each node's `depth` (`0`..`2`) and path
+array. A second check temporarily introduces a cyclic edge inside a savepoint
+and verifies PostgreSQL's standard `CYCLE category_id SET is_cycle USING path`
+clause so recursion terminates cleanly instead of looping indefinitely; the
+savepoint rolls back the cyclic edge immediately.
+
+```mermaid
+flowchart TD
+    hw["1: Hardware (depth 0)"]
+    hw --> st["2: Storage (depth 1)"]
+    hw --> co["3: Cooling (depth 1)"]
+    st --> nvme["4: NVMe SSDs (depth 2)"]
+    co --> paste["5: Thermal Compounds (depth 2)"]
+```
+
+## 3.13 Row-Level Security (RLS)
+
+Submit **Row-Level Security** after provisioning. Table-level `GRANT SELECT`
+controls whether a role can read a table at all, not *which rows* it may see.
+PostgreSQL Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY` plus
+`CREATE POLICY ... USING (...)`) pushes row-level predicates directly into the
+database engine for every query executed by non-owner roles (`course_app` and
+`course_analyst`).
+
+`lab.module_03_rls_orders` holds two synthetic rows (`customer_id = 1` and
+`customer_id = 2`) owned by `course_owner`. Its `SELECT` policy compares
+`customer_id` to `NULLIF(current_setting('app.customer_id', true), '')::integer`:
+
+- **Fail-closed default:** When `app.customer_id` is unset, the predicate
+  evaluates to `NULL` (not true), so `course_app` sees `0` rows.
+- **Transaction-scoped context:** `SET LOCAL app.customer_id = '1'` scopes the
+  setting strictly to the current transaction (safe with connection pools) and
+  returns only customer 1's row; `'2'` returns only customer 2's row.
+- **Defense in depth:** RLS enforces isolation inside PostgreSQL regardless of
+  which client issues the query, complementing application-layer filters
+  (Stage C) and semantic-layer rules such as Exograph `@access` (Course 3). Note
+  that table owners bypass RLS by default unless `FORCE ROW LEVEL SECURITY` is
+  also enabled, and superusers always bypass RLS.
+
 ### Assessment rubric
 
 | Criterion | Evidence |
@@ -330,6 +386,7 @@ every update.
 | Serializable | Names invariant, 40001 and full retry with a possible rejected decision |
 | Plans and refresh | Names the join node and buffer line; explains GIN, vacuum, and the lab view |
 | Triggers | Explains the legal transition, the audit row, the rolled-back trigger write, and the view insert |
+| Recursive CTEs & RLS | Explains anchor/recursive terms, cycle detection, fail-closed RLS, and `SET LOCAL` scoping |
 | Operational safety | Distinguishes pass/skip/block, protects credentials and scopes cleanup |
 
 ### Troubleshooting and limitations
@@ -355,4 +412,6 @@ every update.
 * [PostgreSQL 19 serialization failure handling](https://www.postgresql.org/docs/19/mvcc-serialization-failure-handling.html)
 * [PostgreSQL 19 lock-wait logging (`log_lock_waits`)](https://www.postgresql.org/docs/19/runtime-config-logging.html)
 * [PostgreSQL 19 JIT decision](https://www.postgresql.org/docs/19/jit-decision.html)
+* [PostgreSQL 19 WITH queries (recursive CTEs and CYCLE)](https://www.postgresql.org/docs/19/queries-with.html)
+* [PostgreSQL 19 Row Security Policies (RLS)](https://www.postgresql.org/docs/19/ddl-rowsecurity.html)
 * [Psycopg 3 transaction management](https://www.psycopg.org/psycopg3/docs/basic/transactions.html)

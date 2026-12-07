@@ -343,6 +343,43 @@ This notebook contains runtime reconciliation and a failure-injection exercise. 
 
 ---
 
+### 2.6 Normalization Beyond 3NF (BCNF) & Intentional Denormalization
+
+Course 1 normalized the e-commerce schema to **Third Normal Form (3NF)**. Before freezing the PostgreSQL `commerce` schema, distinguish two adjacent modeling concepts:
+
+- **3NF vs. Boyce–Codd Normal Form (BCNF):** In 3NF, a non-trivial functional dependency $X \to A$ is allowed if $X$ is a superkey *or* $A$ is a prime attribute (part of some candidate key). **BCNF** removes that exception: *every* determinant $X$ of a non-trivial functional dependency must be a superkey. All six migrated `commerce` tables satisfy BCNF because every determinant (`customer_id`, `email`, `sku`, `warehouse_code`, `order_id`, `order_item_id`, `(order_id, line_no)`, `observation_id`) is a candidate key. A classic 3NF-but-not-BCNF example occurs when overlapping composite candidate keys exist (e.g., `(warehouse_code, category) -> fulfillment_lead` alongside `fulfillment_lead -> category`), which introduces update anomalies unless decomposed.
+- **Intentional Denormalization vs. Historical Snapshots:**
+  - `orders.shipping_address_snapshot` and `order_items.unit_price_cents` are **not** normalization errors; they record immutable point-in-time facts that must not change when a customer moves or a catalog price changes.
+  - When a true analytical bottleneck justifies storing precomputed aggregates (controlled denormalization), prefer a PostgreSQL `MATERIALIZED VIEW` refreshed explicitly (`REFRESH MATERIALIZED VIEW`, practiced in Module 3.10) rather than duplicating mutable columns across OLTP tables.
+
+---
+
+### 2.7 Logical Backup & Restore Verification (`pg_dump` / `pg_restore`)
+
+Course 1 used SQLite's `connection.backup()` to prove a database can be copied and verified independently of CSV/JSON report exports. In PostgreSQL, the standard logical backup pair is **`pg_dump`** and **`pg_restore`**:
+
+1. **Create a custom-format archive of the `commerce` schema** (stored outside the Git repository so customer rows are never committed):
+   ```bash
+   docker compose exec -T postgres pg_dump -U postgres -d goliath_ecommerce \
+     --schema=commerce --format=custom > ~/goliath_commerce.dump
+   ```
+2. **Inspect the archive table of contents without restoring:**
+   ```bash
+   docker compose exec -T postgres pg_restore --list < ~/goliath_commerce.dump
+   ```
+3. **Verify restore into a separate disposable database** (never overwrite `goliath_ecommerce` blindly):
+   ```bash
+   docker compose exec -T postgres createdb -U postgres -O course_owner goliath_restore_check
+   docker compose exec -T postgres pg_restore -U postgres -d goliath_restore_check --exit-on-error < ~/goliath_commerce.dump
+   docker compose exec -T postgres psql -X -U postgres -d goliath_restore_check \
+     -c "SELECT count(*) AS orders FROM commerce.orders;"
+   docker compose exec -T postgres dropdb -U postgres goliath_restore_check
+   ```
+
+A backup is only verified after a test restore succeeds and row counts / totals match the source. Note that `pg_dump` captures a single database's schemas and data, whereas cluster-wide roles and grants require `pg_dumpall --globals-only` (as shown in the repository `README.md` upgrade procedure).
+
+---
+
 ## Assessment & Submission Checklist
 
 | Area | Weight | Evidence |
@@ -369,3 +406,4 @@ Module 3 can build on a verified PostgreSQL target to study PostgreSQL SQL behav
 - Psycopg transaction management: https://www.psycopg.org/psycopg3/docs/basic/transactions.html
 - PostgreSQL identity columns: https://www.postgresql.org/docs/19/ddl-identity-columns.html
 - PostgreSQL sequence behavior: https://www.postgresql.org/docs/19/functions-sequence.html
+- PostgreSQL backup and restore (`pg_dump` / `pg_restore`): https://www.postgresql.org/docs/19/backup-dump.html
