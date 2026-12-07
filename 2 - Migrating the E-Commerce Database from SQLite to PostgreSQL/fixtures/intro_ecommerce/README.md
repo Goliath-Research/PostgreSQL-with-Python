@@ -2,11 +2,14 @@
 
 This fixture contains only the pinned helper and CSV needed to build Module 2's sample SQLite source
 database, plus their license, provenance, and offline verification. It is not a copy of the
-Introduction-to-Databases course and is not a backup or snapshot of student work.
+SQLite-with-Python course and is not a backup or snapshot of student work.
 
-The files are exact copies from Goliath-Research/Introduction-to-Databases commit
+The files are exact copies from [Goliath-Research/SQLite-with-Python](https://github.com/Goliath-Research/SQLite-with-Python/commit/af5182b90dc610d730449e9de7fc334542b9815c) commit
 af5182b90dc610d730449e9de7fc334542b9815c, retained under the adjacent MIT license. This directory
-is source material and offline verification, not the completed PostgreSQL migration.
+is source material and offline verification, not the completed PostgreSQL migration. The copied
+helper still writes `source_repository` as `Goliath-Research/Introduction-to-Databases`; that
+string is inside the pinned file at this commit. The repository that held those files is now
+SQLite-with-Python. Introduction-to-Databases is a different course.
 
 ## Upstream Git blob identities
 
