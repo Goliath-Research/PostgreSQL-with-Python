@@ -220,5 +220,16 @@ The course culminates in a capstone operating over the single `goliath_ecommerce
 
 ---
 
-## 6. Institutional & Disclosure Notice
+## 6. Course Series
+
+[Relational Databases with Python](https://github.com/Goliath-Research/Relational-Databases) catalogs this track. Each course stands alone, so this repository can be taken on its own.
+
+0. [Introduction to Databases: Choosing the Right Database](https://github.com/Goliath-Research/Introduction-to-Databases) — Course 0, optional prerequisite
+1. [SQLite with Python: Relational Database Foundations](https://github.com/Goliath-Research/SQLite-with-Python) — Course 1
+2. **PostgreSQL with Python: Advanced Relational Databases** — Course 2, this repository
+3. [Exograph with PostgreSQL: Semantic Modeling & MCP](https://github.com/Goliath-Research/Exograph-with-PostgreSQL) — Course 3
+
+---
+
+## 7. Institutional & Disclosure Notice
 * **Non-Credit / Portfolio Alignment:** Courses offered directly through **Goliath Research Academy** (`academy.goliathresearch.com`) are non-credit professional and technical training modules. While aligned with Florida Statewide Course Numbering System (SCNS) competencies for portfolio and prior-learning assessment (PLA) documentation, direct college credit is awarded solely at the discretion of accredited receiving institutions.
