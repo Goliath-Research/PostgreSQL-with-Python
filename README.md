@@ -232,4 +232,5 @@ The course culminates in a capstone operating over the single `goliath_ecommerce
 ---
 
 ## 7. Institutional & Disclosure Notice
-* **Non-Credit / Portfolio Alignment:** Courses offered directly through **Goliath Research Academy** (`academy.goliathresearch.com`) are non-credit professional and technical training modules. While aligned with Florida Statewide Course Numbering System (SCNS) competencies for portfolio and prior-learning assessment (PLA) documentation, direct college credit is awarded solely at the discretion of accredited receiving institutions.
+
+* **Avocational & Institutional Disclosure (§ 1005.02(3) & § 1005.06(1)(d), F.S.):** Courses offered through **Goliath Research Academy** (`academy.goliathresearch.com`) are strictly avocational, non-credit self-study materials intended solely for personal enrichment and enjoyment. This program is not designed or intended to qualify its participants and graduates for employment, and it does not grant academic credit, degrees, diplomas, or vocational licensure. Any reference to standard academic topic areas (such as Florida SCNS course topics) is strictly descriptive of subject coverage for self-study; any independent institutional credit or prior-learning assessment is solely at the discretion of accredited institutions.
